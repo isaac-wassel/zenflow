@@ -1,0 +1,453 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <title>Zen Flow - Sonic Immersion</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body, html {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            background-color: #050505;
+            font-family: 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+            touch-action: none;
+            -webkit-tap-highlight-color: transparent;
+            cursor: crosshair;
+        }
+
+        #canvas-container {
+            position: relative;
+            width: 100%;
+            height: 100%;
+            background: #050505;
+        }
+
+        .layer {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            transition: opacity 0.6s ease-in-out;
+            pointer-events: none;
+        }
+
+        #liquid-layer { filter: contrast(20) hue-rotate(0deg); }
+        #liquid-canvas { display: block; filter: blur(10px); }
+        #particle-canvas, #fit-canvas, #vines-canvas, #stardust-canvas, #ripples-canvas { display: block; }
+
+        #ui {
+            position: absolute;
+            top: env(safe-area-inset-top, 25px);
+            left: 25px;
+            color: white;
+            pointer-events: none;
+            user-select: none;
+            z-index: 30;
+        }
+
+        .controls {
+            position: absolute;
+            bottom: max(40px, env(safe-area-inset-bottom, 40px));
+            left: 50%;
+            transform: translateX(-50%);
+            display: flex;
+            gap: 8px;
+            background: rgba(255, 255, 255, 0.1);
+            padding: 6px;
+            border-radius: 100px;
+            backdrop-filter: blur(25px);
+            border: 1px solid rgba(255, 255, 255, 0.2);
+            z-index: 30;
+            width: fit-content;
+            pointer-events: auto;
+        }
+
+        .hint {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            color: rgba(255, 255, 255, 0.3);
+            text-align: center;
+            font-size: 0.8rem;
+            letter-spacing: 4px;
+            pointer-events: none;
+            animation: breathe 3s infinite ease-in-out;
+            z-index: 5;
+            width: 80%;
+            transition: opacity 0.5s ease;
+        }
+
+        @keyframes breathe {
+            0%, 100% { opacity: 0.2; transform: translate(-50%, -50%) scale(1); }
+            50% { opacity: 0.5; transform: translate(-50%, -50%) scale(1.05); }
+        }
+
+        button {
+            transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+            outline: none;
+            min-height: 44px;
+            min-width: 80px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            border-radius: 50px;
+            cursor: pointer;
+            background: transparent;
+            border: none;
+            color: #ffffff !important;
+            font-size: 10px;
+            font-weight: 800;
+            text-transform: uppercase;
+            letter-spacing: 0.15em;
+            text-shadow: 0 0 8px rgba(255,255,255,0.3);
+        }
+
+        button:hover { background: rgba(255, 255, 255, 0.1); }
+        button:active { transform: scale(0.92); background: rgba(255, 255, 255, 0.2); }
+        .hidden-mode { opacity: 0 !important; }
+    </style>
+</head>
+<body>
+
+    <div id="ui">
+        <h1 class="text-xl md:text-2xl font-light tracking-[0.3em] uppercase">Zen Flow</h1>
+        <p id="mode-label" class="text-[9px] opacity-70 mt-1 uppercase tracking-[0.2em] font-bold text-blue-400">Liquid Mode</p>
+    </div>
+
+    <div id="hint" class="hint">MOVE TO COMPOSE HARMONY</div>
+
+    <div id="canvas-container">
+        <div id="liquid-layer" class="layer"><canvas id="liquid-canvas"></canvas></div>
+        <div id="particle-layer" class="layer hidden-mode"><canvas id="particle-canvas"></canvas></div>
+        <div id="fit-layer" class="layer hidden-mode"><canvas id="fit-canvas"></canvas></div>
+        <div id="vines-layer" class="layer hidden-mode"><canvas id="vines-canvas"></canvas></div>
+        <div id="stardust-layer" class="layer hidden-mode"><canvas id="stardust-canvas"></canvas></div>
+        <div id="ripples-layer" class="layer hidden-mode"><canvas id="ripples-canvas"></canvas></div>
+    </div>
+
+    <div class="controls">
+        <button id="switchBtn">Particles</button>
+        <button id="colorBtn">Palette</button>
+        <button id="muteBtn">Sound On</button>
+    </div>
+
+    <script>
+        // --- IMPROVED AUDIO ENGINE ---
+        let audioCtx = null;
+        let mainGain = null;
+        let isMuted = false;
+
+        const scale = [196.00, 220.00, 246.94, 293.66, 329.63, 392.00, 440.00, 493.88, 587.33, 659.25, 783.99];
+
+        function initAudio() {
+            if (audioCtx) return;
+            audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+            
+            const delay = audioCtx.createDelay();
+            delay.delayTime.value = 0.4;
+            const feedback = audioCtx.createGain();
+            feedback.gain.value = 0.3;
+            
+            mainGain = audioCtx.createGain();
+            mainGain.gain.value = 0.25;
+
+            mainGain.connect(audioCtx.destination);
+            mainGain.connect(delay);
+            delay.connect(feedback);
+            feedback.connect(delay);
+            delay.connect(audioCtx.destination);
+        }
+
+        function getNote(yPercent) {
+            const index = Math.floor((1 - yPercent) * scale.length);
+            return scale[Math.min(scale.length - 1, Math.max(0, index))];
+        }
+
+        function playSound(type, velocity = 1) {
+            if (!audioCtx || isMuted || !mouse.active) return;
+            
+            const now = audioCtx.currentTime;
+            const osc = audioCtx.createOscillator();
+            const g = audioCtx.createGain();
+            const note = getNote(mouse.y / height);
+            
+            osc.connect(g);
+            g.connect(mainGain);
+
+            const vol = Math.min(0.2, 0.05 + (velocity * 0.05));
+
+            switch(type) {
+                case 'liquid':
+                    osc.type = 'sine';
+                    osc.frequency.setValueAtTime(note / 2, now);
+                    g.gain.setValueAtTime(0, now);
+                    g.gain.linearRampToValueAtTime(vol * 2, now + 0.2);
+                    g.gain.exponentialRampToValueAtTime(0.001, now + 2.0);
+                    osc.start(now);
+                    osc.stop(now + 2.0);
+                    break;
+                case 'particle':
+                    osc.type = 'sine';
+                    osc.frequency.setValueAtTime(note * 1.5, now);
+                    g.gain.setValueAtTime(0, now);
+                    g.gain.linearRampToValueAtTime(vol * 0.5, now + 0.05);
+                    g.gain.exponentialRampToValueAtTime(0.001, now + 0.6);
+                    osc.start(now);
+                    osc.stop(now + 0.6);
+                    break;
+                case 'fit':
+                    const osc2 = audioCtx.createOscillator();
+                    const g2 = audioCtx.createGain();
+                    osc2.connect(g2);
+                    g2.connect(mainGain);
+                    osc.type = 'triangle';
+                    osc2.type = 'sine';
+                    osc.frequency.setValueAtTime(note, now);
+                    osc2.frequency.setValueAtTime(note * 1.5, now);
+                    g.gain.setValueAtTime(0, now);
+                    g.gain.linearRampToValueAtTime(vol * 0.4, now + 0.02);
+                    g.gain.exponentialRampToValueAtTime(0.001, now + 0.3);
+                    g2.gain.setValueAtTime(0, now);
+                    g2.gain.linearRampToValueAtTime(vol * 0.2, now + 0.05);
+                    g2.gain.exponentialRampToValueAtTime(0.001, now + 0.4);
+                    osc.start(now); osc2.start(now);
+                    osc.stop(now + 0.4); osc2.stop(now + 0.4);
+                    break;
+                case 'vines':
+                    osc.type = 'sine';
+                    osc.frequency.setValueAtTime(note * 0.5, now);
+                    osc.frequency.exponentialRampToValueAtTime(note * 1.5, now + 0.5);
+                    g.gain.setValueAtTime(0, now);
+                    g.gain.linearRampToValueAtTime(vol * 0.6, now + 0.2);
+                    g.gain.exponentialRampToValueAtTime(0.001, now + 0.8);
+                    osc.start(now);
+                    osc.stop(now + 0.8);
+                    break;
+                case 'stardust':
+                    osc.type = 'sine';
+                    osc.frequency.setValueAtTime(note * 3, now);
+                    g.gain.setValueAtTime(0, now);
+                    g.gain.linearRampToValueAtTime(vol * 0.8, now + 0.01);
+                    g.gain.exponentialRampToValueAtTime(0.001, now + 0.1);
+                    osc.start(now);
+                    osc.stop(now + 0.1);
+                    break;
+                case 'ripples':
+                    osc.type = 'sine';
+                    osc.frequency.setValueAtTime(note, now);
+                    osc.frequency.exponentialRampToValueAtTime(note * 0.98, now + 1.5);
+                    g.gain.setValueAtTime(0, now);
+                    g.gain.linearRampToValueAtTime(vol * 1.2, now + 0.1);
+                    g.gain.exponentialRampToValueAtTime(0.001, now + 1.5);
+                    osc.start(now);
+                    osc.stop(now + 1.5);
+                    break;
+            }
+        }
+
+        // --- GAME ENGINE ---
+        const layers = {
+            liquid: { el: document.getElementById('liquid-layer'), canvas: document.getElementById('liquid-canvas'), ctx: document.getElementById('liquid-canvas').getContext('2d') },
+            particle: { el: document.getElementById('particle-layer'), canvas: document.getElementById('particle-canvas'), ctx: document.getElementById('particle-canvas').getContext('2d') },
+            fit: { el: document.getElementById('fit-layer'), canvas: document.getElementById('fit-canvas'), ctx: document.getElementById('fit-canvas').getContext('2d') },
+            vines: { el: document.getElementById('vines-layer'), canvas: document.getElementById('vines-canvas'), ctx: document.getElementById('vines-canvas').getContext('2d') },
+            stardust: { el: document.getElementById('stardust-layer'), canvas: document.getElementById('stardust-canvas'), ctx: document.getElementById('stardust-canvas').getContext('2d') },
+            ripples: { el: document.getElementById('ripples-layer'), canvas: document.getElementById('ripples-canvas'), ctx: document.getElementById('ripples-canvas').getContext('2d') }
+        };
+        
+        const modeLabel = document.getElementById('mode-label');
+        const switchBtn = document.getElementById('switchBtn');
+        const colorBtn = document.getElementById('colorBtn');
+        const muteBtn = document.getElementById('muteBtn');
+        const hint = document.getElementById('hint');
+
+        let width, height;
+        let modes = ['liquid', 'particle', 'fit', 'vines', 'stardust', 'ripples'];
+        let currentModeIndex = 0;
+        let mouse = { x: -1000, y: -1000, lastX: 0, lastY: 0, active: false };
+
+        const palettes = [['#4facfe', '#00f2fe'], ['#f093fb', '#f5576c'], ['#43e97b', '#38f9d7'], ['#fa709a', '#fee140'], ['#6a11cb', '#2575fc'], ['#00dbde', '#fc00ff']];
+        let paletteIndex = 0;
+        let objects = { liquid: [], particle: [], fit: [], vines: [], stardust: [], ripples: [] };
+
+        // --- CLASSES ---
+        class Ripple {
+            constructor(x, y) {
+                this.x = x; this.y = y;
+                this.r = 0;
+                this.maxR = Math.random() * 150 + 100;
+                this.life = 1.0;
+                this.color = palettes[paletteIndex][Math.floor(Math.random() * 2)];
+                this.thickness = Math.random() * 2 + 1;
+            }
+            update() {
+                this.r += (this.maxR - this.r) * 0.05;
+                this.life -= 0.015;
+            }
+            draw(ctx) {
+                ctx.beginPath();
+                ctx.arc(this.x, this.y, this.r, 0, Math.PI * 2);
+                ctx.strokeStyle = this.color;
+                ctx.globalAlpha = Math.max(0, this.life);
+                ctx.lineWidth = this.thickness;
+                ctx.stroke();
+                ctx.globalAlpha = 1;
+            }
+        }
+
+        class LiquidDrop {
+            constructor() { this.init(); }
+            init() { this.x = Math.random() * width; this.y = Math.random() * height; this.vx = (Math.random() - 0.5) * 5; this.vy = (Math.random() - 0.5) * 5; this.radius = Math.random() * 15 + 12; this.color = palettes[paletteIndex][Math.floor(Math.random() * 2)]; }
+            update() { if (mouse.active && modes[currentModeIndex] === 'liquid') { const dx = mouse.x - this.x, dy = mouse.y - this.y, dist = Math.sqrt(dx*dx+dy*dy); if (dist < 300) { const force = (300 - dist) / 4000; this.vx += dx * force; this.vy += dy * force; } } this.vx *= 0.97; this.vy *= 0.97; this.x += this.vx; this.y += this.vy; if (this.x < 0 || this.x > width) this.vx *= -1; if (this.y < 0 || this.y > height) this.vy *= -1; }
+            draw(ctx) { ctx.beginPath(); ctx.arc(this.x, this.y, this.radius, 0, Math.PI * 2); ctx.fillStyle = this.color; ctx.fill(); }
+        }
+
+        class SmoothParticle {
+            constructor() { this.init(); }
+            init() { this.x = Math.random() * width; this.y = Math.random() * height; this.vx = (Math.random() - 0.5) * 2; this.vy = (Math.random() - 0.5) * 2; this.radius = Math.random() * 2 + 0.8; this.color = palettes[paletteIndex][Math.floor(Math.random() * 2)]; }
+            update() { if (mouse.active && modes[currentModeIndex] === 'particle') { const dx = mouse.x - this.x, dy = mouse.y - this.y, dist = Math.sqrt(dx*dx+dy*dy); if (dist < 400) { const force = (400 - dist) / 1500; this.vx += dx * force; this.vy += dy * force; } } this.vx *= 0.95; this.vy *= 0.95; const angle = (Math.sin(this.y * 0.01) + Math.cos(this.x * 0.01)) * 0.5; this.vx += Math.cos(angle) * 0.12; this.vy += Math.sin(angle) * 0.12; this.x += this.vx; this.y += this.vy; if (this.x < -10) this.x = width + 10; if (this.x > width + 10) this.x = -10; if (this.y < -10) this.y = height + 10; if (this.y > height + 10) this.y = -10; }
+            draw(ctx) { ctx.beginPath(); ctx.arc(this.x, this.y, this.radius, 0, Math.PI * 2); ctx.fillStyle = this.color; ctx.fill(); }
+        }
+
+        class FitBlock {
+            constructor(index) { this.index = index; this.init(); }
+            init() { this.x = Math.random() * width; this.y = Math.random() * height; this.vx = (Math.random() - 0.5) * 4; this.vy = (Math.random() - 0.5) * 4; this.size = Math.random() * 12 + 8; this.angle = Math.random() * Math.PI * 2; this.color = palettes[paletteIndex][Math.floor(Math.random() * 2)]; const count = width < 600 ? 120 : 200; const cols = Math.floor(Math.sqrt(count * (width/height))); this.targetX = (this.index % cols) * (width/cols) + (width/cols/2); this.targetY = Math.floor(this.index / cols) * (width/cols) + (width/cols/2); }
+            update() { if (mouse.active && modes[currentModeIndex] === 'fit') { const dx = this.targetX - this.x, dy = this.targetY - this.y; this.vx += dx * 0.08; this.vy += dy * 0.08; this.angle *= 0.85; } else { this.vx += (Math.random() - 0.5) * 0.3; this.vy += (Math.random() - 0.5) * 0.3; this.angle += 0.02; } this.vx *= 0.92; this.vy *= 0.92; this.x += this.vx; this.y += this.vy; if (this.x < 0 || this.x > width) this.vx *= -1; if (this.y < 0 || this.y > height) this.vy *= -1; }
+            draw(ctx) { ctx.save(); ctx.translate(this.x, this.y); ctx.rotate(this.angle); ctx.strokeStyle = this.color; ctx.lineWidth = 1.5; ctx.strokeRect(-this.size/2, -this.size/2, this.size, this.size); if (mouse.active && modes[currentModeIndex] === 'fit') { ctx.fillStyle = this.color; ctx.globalAlpha = 0.4; ctx.fillRect(-this.size/2, -this.size/2, this.size, this.size); ctx.globalAlpha = 1.0; } ctx.restore(); }
+        }
+
+        class Vine {
+            constructor(x, y) { this.x = x; this.y = y; this.angle = Math.random() * Math.PI * 2; this.velocity = 1.5 + Math.random() * 1.5; this.color = palettes[paletteIndex][Math.floor(Math.random() * 2)]; this.life = 1.0; this.decay = 0.015 + Math.random() * 0.01; this.thickness = 1.5 + Math.random() * 2.5; }
+            update() { this.angle += (Math.random() - 0.5) * 0.6; this.x += Math.cos(this.angle) * this.velocity; this.y += Math.sin(this.angle) * this.velocity; this.life -= this.decay; this.velocity *= 0.98; }
+            draw(ctx) { const r = this.thickness * this.life; if (r > 0) { ctx.beginPath(); ctx.arc(this.x, this.y, r, 0, Math.PI * 2); ctx.fillStyle = this.color; ctx.globalAlpha = Math.max(0, this.life); ctx.fill(); ctx.globalAlpha = 1.0; } }
+        }
+
+        class Star {
+            constructor() { this.init(); }
+            init() { this.baseX = Math.random() * width; this.baseY = Math.random() * height; this.x = this.baseX; this.y = this.baseY; this.vx = 0; this.vy = 0; this.radius = Math.random() * 1.2 + 0.4; this.color = palettes[paletteIndex][Math.floor(Math.random() * 2)]; this.brightness = Math.random() * 0.5; }
+            update() { const dx = mouse.x - this.x, dy = mouse.y - this.y, dist = Math.sqrt(dx*dx+dy*dy), range = width < 600 ? 100 : 160; if (mouse.active && dist < range) { const force = (range - dist) / range; this.vx += dx * force * 0.06; this.vy += dy * force * 0.06; this.brightness = Math.min(1.2, this.brightness + 0.12); } else { const homeDx = this.baseX - this.x, homeDy = this.baseY - this.y; this.vx += homeDx * 0.015; this.vy += homeDy * 0.015; this.brightness = Math.max(0.15, this.brightness - 0.015); } this.vx *= 0.92; this.vy *= 0.92; this.x += this.vx; this.y += this.vy; }
+            draw(ctx) { ctx.beginPath(); ctx.arc(this.x, this.y, this.radius * (0.6 + this.brightness), 0, Math.PI * 2); ctx.fillStyle = this.color; ctx.globalAlpha = Math.min(1, this.brightness); ctx.fill(); ctx.globalAlpha = 1; }
+        }
+
+        function resize() {
+            width = window.innerWidth; height = window.innerHeight;
+            for (let m in layers) { layers[m].canvas.width = width; layers[m].canvas.height = height; }
+            const isMobile = width < 600;
+            objects.liquid = Array.from({length: isMobile ? 80 : 130}, () => new LiquidDrop());
+            objects.particle = Array.from({length: isMobile ? 400 : 800}, () => new SmoothParticle());
+            objects.fit = Array.from({length: isMobile ? 120 : 200}, (_, i) => new FitBlock(i));
+            objects.stardust = Array.from({length: isMobile ? 500 : 1000}, () => new Star());
+            objects.vines = [];
+            objects.ripples = [];
+        }
+
+        let audioCounter = 0;
+        function animate() {
+            const mode = modes[currentModeIndex];
+            if (mouse.active) {
+                audioCounter++;
+                const dx = mouse.x - mouse.lastX;
+                const dy = mouse.y - mouse.lastY;
+                const vel = Math.sqrt(dx*dx + dy*dy);
+                
+                const cadence = mode === 'stardust' ? 5 : (mode === 'particle' || mode === 'ripples') ? 8 : 12;
+                if (audioCounter % cadence === 0 && vel > 0.5) {
+                    playSound(mode, vel);
+                }
+                mouse.lastX = mouse.x;
+                mouse.lastY = mouse.y;
+            }
+
+            if (mode === 'liquid') {
+                layers.liquid.ctx.fillStyle = '#050505';
+                layers.liquid.ctx.fillRect(0, 0, width, height);
+                objects.liquid.forEach(d => { d.update(); d.draw(layers.liquid.ctx); });
+            } else if (mode === 'particle') {
+                layers.particle.ctx.fillStyle = 'rgba(5, 5, 5, 0.15)';
+                layers.particle.ctx.fillRect(0, 0, width, height);
+                objects.particle.forEach(p => { p.update(); p.draw(layers.particle.ctx); });
+            } else if (mode === 'fit') {
+                layers.fit.ctx.clearRect(0, 0, width, height);
+                objects.fit.forEach(f => { f.update(); f.draw(layers.fit.ctx); });
+            } else if (mode === 'vines') {
+                const vctx = layers.vines.ctx;
+                vctx.fillStyle = 'rgba(5, 5, 5, 0.05)';
+                vctx.fillRect(0, 0, width, height);
+                if (mouse.active) {
+                    const spawnRate = width < 600 ? 1 : 2;
+                    for(let i=0; i<spawnRate; i++) objects.vines.push(new Vine(mouse.x, mouse.y));
+                }
+                objects.vines = objects.vines.filter(v => v.life > 0);
+                objects.vines.forEach(v => { v.update(); v.draw(vctx); });
+            } else if (mode === 'stardust') {
+                const sctx = layers.stardust.ctx;
+                sctx.clearRect(0, 0, width, height);
+                objects.stardust.forEach(s => { s.update(); s.draw(sctx); });
+            } else if (mode === 'ripples') {
+                const rctx = layers.ripples.ctx;
+                rctx.fillStyle = 'rgba(5, 5, 5, 0.2)';
+                rctx.fillRect(0, 0, width, height);
+                if (mouse.active && audioCounter % 10 === 0) {
+                    objects.ripples.push(new Ripple(mouse.x, mouse.y));
+                }
+                objects.ripples = objects.ripples.filter(r => r.life > 0);
+                objects.ripples.forEach(r => { r.update(); r.draw(rctx); });
+            }
+            requestAnimationFrame(animate);
+        }
+
+        function switchMode() {
+            currentModeIndex = (currentModeIndex + 1) % modes.length;
+            const mode = modes[currentModeIndex];
+            const displayNames = { liquid: 'Liquid Flow', particle: 'Particles', fit: 'Perfect Fit', vines: 'Neon Vines', stardust: 'Stardust Graze', ripples: 'Echo Ripples' };
+            modeLabel.textContent = displayNames[mode];
+            modeLabel.className = `text-[9px] opacity-70 mt-1 uppercase tracking-[0.2em] font-bold ${mode === 'ripples' ? 'text-teal-400' : mode === 'stardust' ? 'text-yellow-400' : mode === 'vines' ? 'text-pink-400' : mode === 'fit' ? 'text-purple-400' : mode === 'particle' ? 'text-green-400' : 'text-blue-400'}`;
+            const nextIndex = (currentModeIndex + 1) % modes.length;
+            switchBtn.textContent = displayNames[modes[nextIndex]].split(' ')[0];
+            for (let m in layers) { if (m === mode) layers[m].el.classList.remove('hidden-mode'); else layers[m].el.classList.add('hidden-mode'); }
+            if (mode === 'vines') objects.vines = [];
+            if (mode === 'ripples') objects.ripples = [];
+        }
+
+        function cyclePalette() {
+            paletteIndex = (paletteIndex + 1) % palettes.length;
+            for (let m in objects) if(Array.isArray(objects[m])) objects[m].forEach(o => o.color = palettes[paletteIndex][Math.floor(Math.random() * 2)]);
+        }
+
+        // --- INPUTS ---
+        const handleDown = (e) => { 
+            initAudio(); 
+            mouse.active = true; 
+            const t = e.touches ? e.touches[0] : e;
+            mouse.lastX = mouse.x = t.clientX; 
+            mouse.lastY = mouse.y = t.clientY; 
+            hint.style.opacity = '0';
+        };
+        const updatePos = (e) => { const t = e.touches ? e.touches[0] : e; mouse.x = t.clientX; mouse.y = t.clientY; };
+
+        window.addEventListener('mousedown', (e) => { if (e.target.tagName !== 'BUTTON') handleDown(e); });
+        window.addEventListener('mousemove', updatePos);
+        window.addEventListener('mouseup', () => mouse.active = false);
+        window.addEventListener('touchstart', (e) => { if (e.target.tagName !== 'BUTTON') { handleDown(e); e.preventDefault(); } }, {passive:false});
+        window.addEventListener('touchmove', (e) => { if (mouse.active) { updatePos(e); e.preventDefault(); } }, {passive:false});
+        window.addEventListener('touchend', () => mouse.active = false);
+
+        switchBtn.addEventListener('click', (e) => { e.stopPropagation(); switchMode(); });
+        colorBtn.addEventListener('click', (e) => { e.stopPropagation(); cyclePalette(); });
+        muteBtn.addEventListener('click', (e) => { 
+            e.stopPropagation(); 
+            isMuted = !isMuted;
+            muteBtn.textContent = isMuted ? "Sound Off" : "Sound On";
+        });
+
+        window.addEventListener('resize', resize);
+        window.onload = () => { resize(); animate(); switchBtn.textContent = 'Particles'; };
+    </script>
+</body>
+</html>
